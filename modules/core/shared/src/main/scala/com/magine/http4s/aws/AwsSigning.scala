@@ -157,9 +157,9 @@ object AwsSigning {
     } yield signedRequestChunks
 
   /**
-    * The minimum supported chunk size is 8 KB (8000 bytes).
+    * The minimum supported chunk size is 8 KiB (8192 bytes).
     */
-  private val minChunkSize: Int = 8000
+  private val minChunkSize: Int = 8192
 
   /**
     * Trailing carriage return and new line for each chunk.
