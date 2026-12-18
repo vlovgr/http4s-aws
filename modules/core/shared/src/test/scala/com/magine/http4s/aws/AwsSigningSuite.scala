@@ -41,6 +41,20 @@ import org.typelevel.ci.*
 
 final class AwsSigningSuite extends CatsEffectSuite {
 
+  /** Signing using the example credentials from the documentation. */
+  private val signing: AwsSigning[IO] =
+    AwsSigning[IO](
+      CredentialsProvider.static(
+        Credentials(
+          AccessKeyId("AKIAIOSFODNN7EXAMPLE"),
+          SecretAccessKey("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"),
+          sessionToken = None
+        )
+      ),
+      Region.US_EAST_1,
+      AwsServiceName.S3
+    )
+
   /**
     * Chunked S3 PUT Object example from the documentation.
     *
@@ -62,19 +76,6 @@ final class AwsSigningSuite extends CatsEffectSuite {
       ).withBodyStream(
         Stream.chunk(Chunk.array(Array.fill(65536)('a'.toByte))) ++
           Stream.chunk(Chunk.array(Array.fill(1024)('a'.toByte)))
-      )
-
-    val signing =
-      AwsSigning[IO](
-        CredentialsProvider.static(
-          Credentials(
-            AccessKeyId("AKIAIOSFODNN7EXAMPLE"),
-            SecretAccessKey("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"),
-            sessionToken = None
-          )
-        ),
-        Region.US_EAST_1,
-        AwsServiceName.S3
       )
 
     val expectedAuthorization: Option[String] =
@@ -100,6 +101,10 @@ final class AwsSigningSuite extends CatsEffectSuite {
       .assertEquals((expectedAuthorization, expectedBody))
   }
 
+  /**
+    * S3 requires every chunk except the last to be at least 8 KiB (8192 bytes).
+    * The body is streamed in chunks just under 8 KiB, which have to be combined.
+    */
   test("s3.putObject.chunked.minChunkSize") {
     val request =
       Request[IO](
@@ -110,35 +115,21 @@ final class AwsSigningSuite extends CatsEffectSuite {
         Host("s3.amazonaws.com"),
         `X-Amz-Content-SHA256`.`STREAMING-AWS4-HMAC-SHA256-PAYLOAD`,
         `X-Amz-Date`(Instant.parse("2013-05-24T00:00:00Z")),
-        `X-Amz-Decoded-Content-Length`(8100L * 5)
+        `X-Amz-Decoded-Content-Length`(8191L * 5)
       ).withBodyStream(
-        Stream.chunk(Chunk.array(Array.fill(8100)('a'.toByte))).repeatN(5)
-      )
-
-    val signing =
-      AwsSigning[IO](
-        CredentialsProvider.static(
-          Credentials(
-            AccessKeyId("AKIAIOSFODNN7EXAMPLE"),
-            SecretAccessKey("wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"),
-            sessionToken = None
-          )
-        ),
-        Region.US_EAST_1,
-        AwsServiceName.S3
+        Stream.chunk(Chunk.array(Array.fill(8191)('a'.toByte))).repeatN(5)
       )
 
     signing
       .sign(request)
       .flatMap(_.body.through(utf8.decode).compile.string)
       .map { body =>
-        "([0-9a-f]+);chunk-signature=".r
-          .findAllMatchIn(body)
-          .map(m => Integer.parseInt(m.group(1), 16))
-          .toList
+        body.split("\r\n").toList.collect { case s"$size;chunk-signature=$_" =>
+          Integer.parseInt(size, 16)
+        }
       }
       .map { chunkSizes =>
-        assertEquals(chunkSizes.sum, 8100 * 5)
+        assertEquals(chunkSizes.sum, 8191 * 5)
         assertEquals(chunkSizes.last, 0)
         assert(chunkSizes.dropRight(2).forall(_ >= 8192), chunkSizes)
       }
