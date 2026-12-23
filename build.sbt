@@ -25,7 +25,7 @@ inThisBuild(
       tlGitHubDev("vlovgr", "Viktor Rudebeck")
     ),
     githubWorkflowBuildPreamble ++= nativeBrewInstallWorkflowSteps.value,
-    githubWorkflowOSes := Seq("ubuntu-24.04"),
+    githubWorkflowOSes := Seq("ubuntu-latest"),
     githubWorkflowJavaVersions := Seq(JavaSpec.temurin("17")),
     githubWorkflowTargetBranches := Seq("**"),
     githubWorkflowBuildPreamble := Seq(
